@@ -324,7 +324,7 @@ function PushForm({ me, defaultName }: { me: Me | null; defaultName: string }) {
             <span className="text-xs text-zinc-500 w-full">
                 {state.url ? <>Pushed. <a className="text-white underline" href={state.url} target="_blank" rel="noreferrer">{state.url}</a></>
                     : state.error ? <span className="text-red-400">{state.error}</span>
-                    : <>Pushes as {me.login}. A repo name you don't have yet is created under your account.</>}
+                    : <>Pushes as {me.login}. A repo name you don't have yet is created as a private repo under your account.</>}
             </span>
         </form>
     )

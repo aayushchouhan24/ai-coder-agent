@@ -41,7 +41,7 @@ export async function pushToGitHub(target: string, message: string): Promise<str
   let repo = await gh(`repos/${owner}/${name}`)
   if (!repo) {
     if (owner !== user.login) throw new Error(`${owner}/${name} was not found, and only repos under ${user.login} can be created`)
-    repo = await gh('user/repos', { method: 'POST', body: JSON.stringify({ name, auto_init: true }) })
+    repo = await gh('user/repos', { method: 'POST', body: JSON.stringify({ name, auto_init: true, private: true }) })
   }
   const branch = repo!.default_branch || 'main'
   const base = `repos/${owner}/${name}/git`
