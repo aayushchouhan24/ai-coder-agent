@@ -1,14 +1,12 @@
 import type { FileSystemTree } from '@webcontainer/api'
 import { getWebContainerManager } from './webcontainer'
+import { github } from './auth'
 
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // 404 and 409 (a repo with no commits yet) come back as null, other errors throw with GitHub's message
-async function gh(token: string, path: string, init?: RequestInit): Promise<Json | null> {
-  const res = await fetch(`https://api.github.com/${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-  })
+async function gh(path: string, init?: RequestInit): Promise<Json | null> {
+  const res = await github(path, init)
   if (res.status === 404 || res.status === 409) return null
   const body = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(`GitHub: ${body.message || res.status}`)
@@ -36,14 +34,14 @@ function flatten(tree: FileSystemTree, prefix = '', out: { path: string; bytes: 
  * Commits the workspace (without node_modules and .git) to `target` ("repo" for one of yours, or "owner/repo")
  * on its default branch, creating the repo under your account when it does not exist. Returns the repo URL.
  */
-export async function pushToGitHub(token: string, target: string, message: string): Promise<string> {
-  const user = (await gh(token, 'user'))!
-  if (!user?.login) throw new Error('GitHub: that token was not accepted')
+export async function pushToGitHub(target: string, message: string): Promise<string> {
+  const user = (await gh('user'))!
+  if (!user?.login) throw new Error('Sign in with GitHub first')
   const [owner, name] = target.includes('/') ? target.split('/') : [user.login, target]
-  let repo = await gh(token, `repos/${owner}/${name}`)
+  let repo = await gh(`repos/${owner}/${name}`)
   if (!repo) {
     if (owner !== user.login) throw new Error(`${owner}/${name} was not found, and only repos under ${user.login} can be created`)
-    repo = await gh(token, 'user/repos', { method: 'POST', body: JSON.stringify({ name, auto_init: true }) })
+    repo = await gh('user/repos', { method: 'POST', body: JSON.stringify({ name, auto_init: true }) })
   }
   const branch = repo!.default_branch || 'main'
   const base = `repos/${owner}/${name}/git`
@@ -57,18 +55,18 @@ export async function pushToGitHub(token: string, target: string, message: strin
   const queue = [...files]
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      const blob = await gh(token, `${base}/blobs`, { method: 'POST', body: JSON.stringify({ content: base64(f.bytes), encoding: 'base64' }) })
+      const blob = await gh(`${base}/blobs`, { method: 'POST', body: JSON.stringify({ content: base64(f.bytes), encoding: 'base64' }) })
       entries.push({ path: f.path, mode: '100644', type: 'blob', sha: blob!.sha })
     }
   }))
 
-  const head = await gh(token, `${base}/ref/heads/${branch}`)
+  const head = await gh(`${base}/ref/heads/${branch}`)
   // no base_tree: the commit holds exactly the workspace, so files deleted here are deleted there
-  const tree = await gh(token, `${base}/trees`, { method: 'POST', body: JSON.stringify({ tree: entries }) })
-  const commit = await gh(token, `${base}/commits`, {
+  const tree = await gh(`${base}/trees`, { method: 'POST', body: JSON.stringify({ tree: entries }) })
+  const commit = await gh(`${base}/commits`, {
     method: 'POST', body: JSON.stringify({ message, tree: tree!.sha, parents: head ? [head.object.sha] : [] }),
   })
-  if (head) await gh(token, `${base}/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit!.sha }) })
-  else await gh(token, `${base}/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit!.sha }) })
+  if (head) await gh(`${base}/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit!.sha }) })
+  else await gh(`${base}/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit!.sha }) })
   return repo!.html_url
 }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
-import { GitHubSettings } from '@/components/ui/github-settings';
+import { signIn } from '@/lib/auth';
 import { FileTree } from './FileTree';
 import type { FileSystemEntry } from './FileTree';
 import { CodeEditor } from './CodeEditor';
@@ -15,7 +15,6 @@ import type {
     GitHubProject
 } from '../../lib/webcontainer';
 import type { WebContainer } from '@webcontainer/api';
-import { initializeGitHubAuth } from '../../lib/github-auto-setup';
 import { cn } from '@/lib/utils';
 
 interface GitHubEditorProps {
@@ -50,7 +49,6 @@ const GitHubEditor: React.FC<GitHubEditorProps> = ({ repo, owner, branch, path =
     const [cursorPosition, setCursorPosition] = useState({ line: 1, column: 1 });
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
-    const [showSettings, setShowSettings] = useState(false);
 
     // Auto-save related state
     const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
@@ -403,9 +401,6 @@ const GitHubEditor: React.FC<GitHubEditorProps> = ({ repo, owner, branch, path =
                 setLoading(true);
                 setError(null);
 
-                // Auto-initialize GitHub authentication
-                await initializeGitHubAuth();
-
                 // Define the GitHub project
                 const project: GitHubProject = {
                     owner,
@@ -548,7 +543,7 @@ const GitHubEditor: React.FC<GitHubEditorProps> = ({ repo, owner, branch, path =
     }
 
     if (error) {
-        const isGitHubAPIError = error.includes('403') || error.includes('GitHub API') || error.includes('rate limit');
+        const isGitHubAPIError = error.includes('403') || error.includes('GitHub') || error.includes('rate limit') || error.includes('not found');
 
         return (
             <div className="h-full flex flex-col items-center justify-center bg-[#1e1e1e] text-white p-8">
@@ -560,23 +555,6 @@ const GitHubEditor: React.FC<GitHubEditorProps> = ({ repo, owner, branch, path =
                         </pre>
                     </div>
 
-                    {isGitHubAPIError && (
-                        <div className="space-y-4">
-                            <div className="text-center">
-                                <p className="text-zinc-400 mb-4">
-                                    This appears to be a GitHub API issue. Setting up a token might help:
-                                </p>
-                            </div>
-                            <GitHubSettings
-                                onTokenSaved={() => {
-                                    setError(null);
-                                    setLoading(true);
-                                    // The useEffect will trigger a reload when error changes
-                                }}
-                            />
-                        </div>
-                    )}
-
                     <div className="flex justify-center space-x-4">
                         <button
                             onClick={() => window.location.reload()}
@@ -584,25 +562,15 @@ const GitHubEditor: React.FC<GitHubEditorProps> = ({ repo, owner, branch, path =
                         >
                             Retry
                         </button>
-                        {!isGitHubAPIError && (
+                        {isGitHubAPIError && (
                             <button
-                                onClick={() => setShowSettings(true)}
+                                onClick={() => signIn()}
                                 className="px-6 py-2 bg-zinc-700 hover:bg-zinc-600 rounded text-white font-medium"
                             >
-                                GitHub Settings
+                                Sign in with GitHub
                             </button>
                         )}
                     </div>
-
-                    {showSettings && !isGitHubAPIError && (
-                        <GitHubSettings
-                            onTokenSaved={() => {
-                                setShowSettings(false);
-                                setError(null);
-                                setLoading(true);
-                            }}
-                        />
-                    )}
                 </div>
             </div>
         );

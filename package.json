@@ -12,12 +12,14 @@
     "github-token": "node setup-github.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
     "@tailwindcss/vite": "^4.1.12",
     "@webcontainer/api": "^1.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.542.0",
     "monaco-editor": "^0.52.2",
+    "mongodb": "^8.0.0",
     "postprocessing": "^6.37.7",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",

@@ -5,15 +5,16 @@ import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/componen
 import { Button } from "@/components/ui/button"
 import { useEffect, useRef, useState } from "react"
 import { useLocation, useParams, useSearchParams } from "react-router-dom"
-import { Code2, Eye, Server, Download, MessageSquare, KeyRound, Loader2, Github, FolderOpen } from "lucide-react"
+import { Code2, Eye, Server, Download, MessageSquare, KeyRound, Loader2, Github, FolderOpen, Lock, LogOut } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { loadAiKey, runAgent, saveAiKey, PROVIDERS, type AiKey } from "@/lib/agent"
 import { getWebContainerManager } from "@/lib/webcontainer"
 import { pushToGitHub } from "@/lib/github-push"
-import { getGitHubToken, setGitHubToken } from "@/lib/github-token"
+import { getMe, github, signIn, signOut, type Me } from "@/lib/auth"
 
 
-// /agent/new is a blank workspace; /agent/starter opens the full-stack starter repo; /agent/:owner/:repo any public GitHub repo
+// /agent/new is a blank workspace; /agent/starter opens the full-stack starter repo; /agent/:owner/:repo any GitHub repo
+// (private ones once signed in with GitHub)
 const STARTER = { owner: 'aayushchouhan24', repo: 'fullstack-demo' }
 // full page load: a page can boot only one WebContainer, so each project gets a fresh page
 const go = (path: string) => window.location.assign(import.meta.env.BASE_URL.replace(/\/$/, '') + path)
@@ -23,6 +24,8 @@ const Agent = () => {
     const starter = useLocation().pathname.endsWith('/agent/starter')
     const owner = params.owner ?? (starter ? STARTER.owner : ''), repo = params.repo ?? (starter ? STARTER.repo : '')
     const [panel, setPanel] = useState<'open' | 'push' | null>(null)
+    const [me, setMe] = useState<Me | null>(null)
+    useEffect(() => { getMe().then(setMe) }, [])
     const [activeTab, setActiveTab] = useState<'code' | 'preview' | 'servers'>('code')
     const [zipping, setZipping] = useState(false)
     const [chatMessage, setChatMessage] = useState('')
@@ -94,6 +97,14 @@ const Agent = () => {
                 </div>
 
                 <div className="flex items-center space-x-2">
+                    {me
+                        ? <span className="flex items-center gap-2 text-sm text-zinc-300">
+                            <img src={me.avatarUrl} alt="" className="h-6 w-6 rounded-full" />{me.login}
+                            <button title="Sign out" onClick={signOut} className="text-zinc-500 hover:text-white"><LogOut className="h-4 w-4" /></button>
+                        </span>
+                        : <Button variant="outline" size="sm" onClick={() => signIn()} className="border-zinc-700 bg-zinc-800 text-white hover:bg-zinc-700">
+                            <Github className="h-4 w-4 mr-2" /> Sign in with GitHub
+                        </Button>}
                     <Button variant="outline" size="sm" onClick={() => setPanel(p => p === 'open' ? null : 'open')}
                         className="border-zinc-700 bg-zinc-800 text-white hover:bg-zinc-700">
                         <FolderOpen className="h-4 w-4 mr-2" /> Open repo
@@ -114,8 +125,8 @@ const Agent = () => {
                     </Button>
                 </div>
             </div>
-            {panel === 'open' && <OpenRepoForm />}
-            {panel === 'push' && <PushForm defaultName={repo || 'my-project'} />}
+            {panel === 'open' && <OpenRepoForm me={me} />}
+            {panel === 'push' && <PushForm me={me} defaultName={repo || 'my-project'} />}
             {/* Main Content */}
             <div className="flex-1 ">
                 <ResizablePanelGroup direction="horizontal">
@@ -248,31 +259,56 @@ const Agent = () => {
 const bar = 'flex flex-wrap items-center gap-2 px-6 py-3 border bg-card border-zinc-800 rounded text-sm'
 const input = 'bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500'
 
-// "owner/repo" or a github.com URL opens that public repo in a fresh workspace
-function OpenRepoForm() {
+type Repo = { full_name: string; private: boolean; description: string | null }
+
+// "owner/repo" or a github.com URL opens that repo in a fresh workspace; signed in, your own repos are listed
+function OpenRepoForm({ me }: { me: Me | null }) {
     const [v, setV] = useState('')
+    const [repos, setRepos] = useState<Repo[] | null>(null)
+    useEffect(() => {
+        if (!me) return
+        github('user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member')
+            .then(r => r.ok ? r.json() : []).then(setRepos).catch(() => setRepos([]))
+    }, [me])
     const m = v.trim().replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/\.git$|\/$/g, '').match(/^([\w.-]+)\/([\w.-]+)/)
+    const shown = repos?.filter(r => r.full_name.toLowerCase().includes(v.trim().toLowerCase())).slice(0, 8)
     return (
         <form className={bar} onSubmit={(e) => { e.preventDefault(); if (m) go(`/agent/${m[1]}/${m[2]}`) }}>
-            <span className="text-zinc-400">Open a public GitHub repo</span>
-            <input autoFocus className={`${input} flex-1 min-w-[220px]`} value={v} onChange={(e) => setV(e.target.value)} placeholder="owner/repo or https://github.com/owner/repo" />
+            <span className="text-zinc-400">{me ? 'Open a GitHub repo' : 'Open a public GitHub repo'}</span>
+            <input autoFocus className={`${input} flex-1 min-w-[220px]`} value={v} onChange={(e) => setV(e.target.value)} placeholder={me ? 'Search your repos, or owner/repo' : 'owner/repo or https://github.com/owner/repo'} />
             <Button size="sm" disabled={!m}>Open</Button>
-            <span className="text-xs text-zinc-500 w-full">This replaces the current workspace. Download or push it first to keep your changes.</span>
+            {me && <div className="w-full flex flex-wrap gap-2">
+                {repos === null ? <span className="text-xs text-zinc-500">Loading your repos…</span>
+                    : shown!.map(r => (
+                        <button type="button" key={r.full_name} onClick={() => go(`/agent/${r.full_name}`)} title={r.description ?? ''}
+                            className="flex items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-700">
+                            {r.private && <Lock className="h-3 w-3 text-zinc-400" />}{r.full_name}
+                        </button>
+                    ))}
+            </div>}
+            <span className="text-xs text-zinc-500 w-full">
+                This replaces the current workspace. Download or push it first to keep your changes.
+                {!me && <> Private repo? <button type="button" className="underline" onClick={() => signIn()}>Sign in with GitHub</button>.</>}
+            </span>
         </form>
     )
 }
 
-// Commits the workspace to one of your repos (created if missing) with your own GitHub token
-function PushForm({ defaultName }: { defaultName: string }) {
+// Commits the workspace to one of your repos (created if missing) as the signed-in GitHub user
+function PushForm({ me, defaultName }: { me: Me | null; defaultName: string }) {
     const [name, setName] = useState(defaultName)
-    const [token, setToken] = useState(() => getGitHubToken() ?? '')
     const [msg, setMsg] = useState('Update from AI Coder')
     const [state, setState] = useState<{ busy?: boolean; url?: string; error?: string }>({})
+    if (!me) return (
+        <div className={bar}>
+            <span className="text-zinc-400">Sign in with GitHub to push this workspace to a repo of yours.</span>
+            <Button size="sm" onClick={() => signIn()}><Github className="h-4 w-4 mr-2" /> Sign in with GitHub</Button>
+        </div>
+    )
     const push = async () => {
         setState({ busy: true })
         try {
-            setGitHubToken(token.trim())
-            setState({ url: await pushToGitHub(token.trim(), name.trim(), msg.trim() || 'Update from AI Coder') })
+            setState({ url: await pushToGitHub(name.trim(), msg.trim() || 'Update from AI Coder') })
         } catch (e) {
             setState({ error: (e as Error).message })
         }
@@ -282,32 +318,35 @@ function PushForm({ defaultName }: { defaultName: string }) {
             <span className="text-zinc-400">Push to</span>
             <input className={`${input} w-48`} value={name} onChange={(e) => setName(e.target.value)} placeholder="repo or owner/repo" />
             <input className={`${input} flex-1 min-w-[180px]`} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Commit message" />
-            <input className={`${input} w-56`} type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="GitHub token (repo scope)" />
-            <Button size="sm" disabled={state.busy || !name.trim() || !token.trim()}>
+            <Button size="sm" disabled={state.busy || !name.trim()}>
                 {state.busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Github className="h-4 w-4 mr-2" />} Push
             </Button>
             <span className="text-xs text-zinc-500 w-full">
                 {state.url ? <>Pushed. <a className="text-white underline" href={state.url} target="_blank" rel="noreferrer">{state.url}</a></>
                     : state.error ? <span className="text-red-400">{state.error}</span>
-                    : <>A repo name you don't have yet is created under your account. The token stays in this browser and goes only to GitHub. <a className="underline" href="https://github.com/settings/tokens/new?scopes=repo&description=AI%20Coder" target="_blank" rel="noreferrer">Make a token</a></>}
+                    : <>Pushes as {me.login}. A repo name you don't have yet is created under your account.</>}
             </span>
         </form>
     )
 }
 
 function KeyForm({ value, onSave }: { value: AiKey | null; onSave: (k: AiKey | null) => void }) {
-    const [k, setK] = useState<AiKey>(value ?? { ...PROVIDERS[0], apiKey: '' })
+    const [k, setK] = useState<AiKey>(value ?? { baseUrl: PROVIDERS[0].baseUrl, model: PROVIDERS[0].model, apiKey: '' })
+    const [custom, setCustom] = useState(!!value && !PROVIDERS.some(p => p.baseUrl === value.baseUrl))
+    const preset = custom ? PROVIDERS[PROVIDERS.length - 1] : PROVIDERS.find(p => p.baseUrl === k.baseUrl)
     const field = 'w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs text-white'
     return (
         <div className="px-4 py-3 border-b border-zinc-800 space-y-2 text-xs">
-            <p className="text-zinc-400">Your own key, kept in this browser and sent only to the provider. Groq and Gemini have free tiers.</p>
-            <select className={field} value={k.baseUrl} onChange={(e) => { const p = PROVIDERS.find(p => p.baseUrl === e.target.value)!; setK({ ...k, baseUrl: p.baseUrl, model: p.model }) }}>
-                {PROVIDERS.map(p => <option key={p.baseUrl} value={p.baseUrl}>{p.name}</option>)}
+            <p className="text-zinc-400">Your own key, kept in this browser and sent only to the provider. Groq, Gemini and Cerebras have free tiers.</p>
+            <select className={field} value={preset?.name ?? ''} onChange={(e) => { const p = PROVIDERS.find(p => p.name === e.target.value)!; setCustom(!p.baseUrl); setK({ ...k, baseUrl: p.baseUrl, model: p.model }) }}>
+                {PROVIDERS.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
             </select>
-            <input className={field} value={k.model} onChange={(e) => setK({ ...k, model: e.target.value })} placeholder="Model" />
+            {custom && <input className={field} value={k.baseUrl} onChange={(e) => setK({ ...k, baseUrl: e.target.value })} placeholder="Base URL, e.g. https://host/v1" />}
+            <input className={field} list="ai-models" value={k.model} onChange={(e) => setK({ ...k, model: e.target.value })} placeholder="Model" />
+            <datalist id="ai-models">{preset?.models?.map(m => <option key={m} value={m} />)}</datalist>
             <input className={field} type="password" value={k.apiKey} onChange={(e) => setK({ ...k, apiKey: e.target.value })} placeholder="API key" />
             <div className="flex gap-2">
-                <Button size="sm" disabled={!k.apiKey} onClick={() => onSave(k)}>Save</Button>
+                <Button size="sm" disabled={!k.apiKey || !k.baseUrl || !k.model} onClick={() => onSave(k)}>Save</Button>
                 {value && <Button size="sm" variant="outline" onClick={() => onSave(null)}>Remove</Button>}
             </div>
         </div>

@@ -37,9 +37,17 @@ npm run dev
 Open http://localhost:5173. WebContainers need a cross-origin isolated page; `vite.config.ts`
 already sends the `Cross-Origin-Embedder-Policy` and `Cross-Origin-Opener-Policy` headers.
 
-Optional: copy `.env.example` to `.env.local` and set `VITE_GITHUB_TOKEN`. Without a token,
-GitHub allows 60 API requests an hour; opening a repo uses 2. You can also paste a token in
-the editor's GitHub settings.
+Signed out, public repos open with GitHub's anonymous API (60 requests an hour; opening a repo uses 2).
+Sign in with GitHub to open private repos and push. Sign-in runs on the Vercel functions in `api/`
+(`vercel dev` locally) and needs these environment variables:
+
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a GitHub OAuth App whose callback URL is
+  `https://<your-domain>/api/auth/callback`
+- `MONGODB_URI` (and optionally `MONGODB_DB`, default `ai-coder`): users are stored in `users`
+- `SESSION_SECRET`: a long random string; it signs the session cookie and encrypts the stored GitHub tokens
+
+The GitHub token stays on the server. The browser holds only an HttpOnly session cookie, and GitHub
+calls for a signed-in user go through `/api/gh/*`.
 
 ## Deploy
 

@@ -1,4 +1,5 @@
 import { WebContainer } from '@webcontainer/api';
+import { getMe, github } from './auth';
 import type { WebContainerProcess } from '@webcontainer/api';
 import { type FileSystemTree } from "@webcontainer/api";
 
@@ -105,23 +106,25 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.next', 'build']);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 async function githubApi<T>(path: string): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
-  const token = localStorage.getItem('github-token') || import.meta.env.VITE_GITHUB_TOKEN;
-  if (token) headers.Authorization = `token ${token}`;
-  const res = await fetch(`https://api.github.com/${path}`, { headers });
-  if (res.status === 403 || res.status === 429) throw new Error('GitHub rate limit reached (60 requests an hour without a token). Add a GitHub token in GitHub settings and retry.');
-  if (res.status === 404) throw new Error('Repository not found. It must be public, or add a GitHub token that can read it.');
+  const res = await github(path);
+  const signedIn = !!(await getMe());
+  if (res.status === 403 || res.status === 429) throw new Error(signedIn ? 'GitHub rate limit reached. Try again in a few minutes.' : 'GitHub rate limit reached (60 requests an hour signed out). Sign in with GitHub and retry.');
+  if (res.status === 404 || res.status === 401) throw new Error(signedIn ? 'Repository not found, or your GitHub account cannot read it.' : 'Repository not found. If it is private, sign in with GitHub.');
   if (!res.ok) throw new Error(`GitHub API error ${res.status}`);
   return res.json();
 }
+
+const fromBase64 = (b64: string) => Uint8Array.from(atob(b64.replace(/\n/g, '')), (c) => c.charCodeAt(0));
 
 /**
  * Builds a WebContainer tree for a repo with two API calls (repo info + recursive tree);
  * file bodies come from raw.githubusercontent.com, which has no API rate limit.
  */
 export async function fetchRepoTree(owner: string, repo: string, branch?: string, path = ''): Promise<FileSystemTree> {
+  // raw.githubusercontent.com serves public repos only; signed in, bodies come as blobs through the API
+  const signedIn = !!(await getMe());
   const ref = branch || (await githubApi<{ default_branch: string }>(`repos/${owner}/${repo}`)).default_branch;
-  const { tree } = await githubApi<{ tree: { path: string; type: string; size?: number }[] }>(`repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+  const { tree } = await githubApi<{ tree: { path: string; type: string; size?: number; sha: string }[] }>(`repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
   const prefix = path ? path.replace(/^\/|\/$/g, '') + '/' : '';
   const files = tree.filter((t) => t.type === 'blob' && t.path.startsWith(prefix) && (t.size ?? 0) <= MAX_FILE_BYTES
     && !t.path.split('/').some((seg) => SKIP_DIRS.has(seg)));
@@ -130,15 +133,23 @@ export async function fetchRepoTree(owner: string, repo: string, branch?: string
   // a few fetches at a time: hundreds at once stall the browser
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(ref)}/${f.path.split('/').map(encodeURIComponent).join('/')}`);
-      if (!res.ok) continue;
+      let bytes: Uint8Array;
+      if (signedIn) {
+        const res = await github(`repos/${owner}/${repo}/git/blobs/${f.sha}`);
+        if (!res.ok) continue;
+        bytes = fromBase64((await res.json()).content);
+      } else {
+        const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(ref)}/${f.path.split('/').map(encodeURIComponent).join('/')}`);
+        if (!res.ok) continue;
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
       const parts = f.path.slice(prefix.length).split('/');
       let dir = root;
       for (const seg of parts.slice(0, -1)) {
         const node = (dir[seg] ??= { directory: {} }) as { directory: FileSystemTree };
         dir = node.directory;
       }
-      dir[parts[parts.length - 1]] = { file: { contents: new Uint8Array(await res.arrayBuffer()) } };
+      dir[parts[parts.length - 1]] = { file: { contents: bytes } };
     }
   }));
   return root;
