@@ -1,0 +1,249 @@
+import GitHubEditor from "@/components/Editor/GitHubEditor"
+import ServerManager from "@/components/Editor/ServerManager"
+import PreviewFrame from "@/components/Editor/PreviewFrame"
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable"
+import { Button } from "@/components/ui/button"
+import { useEffect, useRef, useState } from "react"
+import { useParams, useSearchParams } from "react-router-dom"
+import { Code2, Eye, Server, Download, MessageSquare, KeyRound, Loader2 } from "lucide-react"
+import { Card } from "@/components/ui/card"
+import { loadAiKey, runAgent, saveAiKey, PROVIDERS, type AiKey } from "@/lib/agent"
+import { getWebContainerManager } from "@/lib/webcontainer"
+
+
+// /agent/starter opens the full-stack starter repo; /agent/:owner/:repo any public GitHub repo
+const STARTER = { owner: 'aayushchouhan24', repo: 'fullstack-demo' }
+
+const Agent = () => {
+    const params = useParams()
+    const owner = params.owner ?? STARTER.owner, repo = params.repo ?? STARTER.repo
+    const [activeTab, setActiveTab] = useState<'code' | 'preview' | 'servers'>('code')
+    const [zipping, setZipping] = useState(false)
+    const [chatMessage, setChatMessage] = useState('')
+    const [chatMessages, setChatMessages] = useState<{ type: 'user' | 'ai' | 'tool'; text: string }[]>([
+        { type: 'ai', text: 'Hi! I can read and edit this project, and run commands in its terminal. Ask me to change something, fix a bug or add a feature.' },
+    ])
+    // The model's own conversation, tool calls included
+    const history = useRef<Parameters<typeof runAgent>[0]>([])
+    const [busy, setBusy] = useState(false)
+    const [aiKey, setAiKey] = useState<AiKey | null>(() => loadAiKey())
+    const [showKey, setShowKey] = useState(false)
+    useEffect(() => saveAiKey(aiKey), [aiKey])
+
+    // Callback handlers for GitHubEditor
+    const [search] = useSearchParams()
+    const firstPrompt = useRef(search.get('prompt'))
+    const [loaded, setLoaded] = useState(false)
+    const handleFilesLoaded = () => setLoaded(true);
+
+
+
+
+    // A prompt from the home page is sent once the project has loaded
+    useEffect(() => {
+        if (loaded && firstPrompt.current) { const p = firstPrompt.current; firstPrompt.current = null; handleSendMessage(p) }
+    }, [loaded]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // The project as it is now (agent edits included), without node_modules
+    const downloadZip = async () => {
+        setZipping(true)
+        try {
+            const { webcontainer } = await getWebContainerManager()
+            const zip = await webcontainer.export('/', { format: 'zip', excludes: ['**/node_modules/**', '**/.git/**'] })
+            const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
+            Object.assign(document.createElement('a'), { href: url, download: `${repo}.zip` }).click()
+            setTimeout(() => URL.revokeObjectURL(url), 1000)
+        } finally {
+            setZipping(false)
+        }
+    }
+
+    const handleSendMessage = async (preset?: string) => {
+        const text = (preset ?? chatMessage).trim()
+        if (!text || busy) return
+        if (!aiKey) { setShowKey(true); if (preset) setChatMessage(preset); return }
+        setChatMessages(prev => [...prev, { type: 'user', text }])
+        if (!preset) setChatMessage('')
+        setBusy(true)
+        try {
+            history.current = await runAgent([...history.current, { role: 'user', content: text }], aiKey, (e) =>
+                setChatMessages(prev => [...prev, { type: e.kind === 'tool' ? 'tool' : 'ai', text: e.text }]))
+        } catch (err) {
+            setChatMessages(prev => [...prev, { type: 'ai', text: (err as Error).message }])
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    return (
+        <div className="bg-[#121212] text-white h-full flex flex-col p-2 gap-2">
+            {/* Top Header */}
+            <div className="flex items-center justify-between px-6 py-3 border bg-card border-zinc-800 rounded ">
+                <div className="flex items-center space-x-2">
+                    <span className="text-zinc-400">Project</span>
+                    <span className="text-zinc-500">/</span>
+                    <a href={`https://github.com/${owner}/${repo}`} target="_blank" rel="noreferrer" className="text-white font-medium hover:underline">{owner}/{repo}</a>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                    <Button
+                        variant="outline"
+                        onClick={downloadZip}
+                        disabled={zipping || !loaded}
+                        size="sm"
+                        className="border-zinc-700 bg-zinc-800 text-white hover:bg-zinc-700"
+                    >
+                        {zipping ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+                        Download
+                    </Button>
+                </div>
+            </div>
+            {/* Main Content */}
+            <div className="flex-1 ">
+                <ResizablePanelGroup direction="horizontal">
+                    {/* Chat Panel */}
+                    <ResizablePanel defaultSize={25} minSize={20} maxSize={40}>
+                        <Card className="h-full border-r flex flex-col border bg-card border-zinc-800 rounded">
+                            <div className="px-4 py-3 border-b border-zinc-800">
+                                <div className="flex items-center space-x-2">
+                                    <MessageSquare className="h-5 w-5 text-zinc-400" />
+                                    <h2 className="text-lg font-semibold text-white font-helvetica">CHAT</h2>
+                                    <button onClick={() => setShowKey(v => !v)} title="AI key" className="ml-auto flex items-center gap-1 text-xs text-zinc-400 hover:text-white">
+                                        <KeyRound className="h-4 w-4" /> {aiKey ? 'AI key set' : 'Add AI key'}
+                                    </button>
+                                </div>
+                                {showKey && <KeyForm value={aiKey} onSave={(k) => { setAiKey(k); setShowKey(false) }} />}
+                            </div>
+                            <div className="p-4 h-full relative flex-1">
+                                <div className="space-y-4 pb-16 overflow-y-auto">
+                                    {chatMessages.map((message, index) => (
+                                        <div
+                                            key={index}
+                                            className={`rounded-lg max-w-xl ${message.type === 'tool'
+                                                ? 'px-3 py-1 text-zinc-400 font-mono'
+                                                : message.type === 'ai'
+                                                ? 'p-3 bg-[#2222227d] border border-[#6d6d7a7d]'
+                                                : 'p-3 bg-[#171717] border border-[#6d6d7a77] ml-8'
+                                                }`}
+                                        >
+                                            <p className={`${message.type === 'tool' ? 'text-xs' : 'text-sm'} whitespace-pre-wrap`}>{message.type === 'tool' ? `→ ${message.text}` : message.text}</p>
+                                        </div>
+                                    ))}
+                                    {busy && <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />}
+                                </div>
+
+                                <div className="absolute bottom-4 left-4 right-4">
+                                    <div className="flex space-x-2">
+                                        <input
+                                            type="text"
+                                            value={chatMessage}
+                                            onChange={(e) => setChatMessage(e.target.value)}
+                                            onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
+                                            placeholder="Ask me anything about your code..."
+                                            className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                                        />
+                                        <Button
+                                            size="sm"
+                                            className="bg-primary text-primary-foreground hover:bg-zinc-700 hover:text-white"
+                                            onClick={() => handleSendMessage()}
+                                        >
+                                            <MessageSquare className="h-4 w-4" />
+                                        </Button>
+                                    </div>
+                                </div>
+                            </div>
+                        </Card>
+                    </ResizablePanel>
+
+                    <ResizableHandle className="m-0.5" />
+
+                    {/* Code & Preview Panel */}
+                    <ResizablePanel defaultSize={75}>
+                        <div className="h-full flex flex-col border bg-card border-zinc-800 rounded overflow-hidden">
+                            {/* Tab Headers */}
+                            <div className="flex border-b border-zinc-800">
+                                <button
+                                    onClick={() => setActiveTab('code')}
+                                    className={`flex items-center space-x-2 px-6 py-3 border-b-2 transition-colors ${activeTab === 'code'
+                                        ? 'border-blue-500 bg-zinc-800 text-white'
+                                        : 'border-transparent text-zinc-400 hover:text-white hover:bg-zinc-900'
+                                        }`}
+                                >
+                                    <Code2 className="h-4 w-4" />
+                                    <span className="font-medium">CODE</span>
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('preview')}
+                                    className={`flex items-center space-x-2 px-6 py-3 border-b-2 transition-colors ${activeTab === 'preview'
+                                        ? 'border-blue-500 bg-zinc-800 text-white'
+                                        : 'border-transparent text-zinc-400 hover:text-white hover:bg-zinc-900'
+                                        }`}
+                                >
+                                    <Eye className="h-4 w-4" />
+                                    <span className="font-medium">Preview</span>
+                                </button>
+
+                                {/* Servers Tab */}
+                                <button
+                                    onClick={() => setActiveTab('servers')}
+                                    className={`flex items-center space-x-2 px-6 py-3 border-b-2 transition-colors ${activeTab === 'servers'
+                                        ? 'border-blue-500 bg-zinc-800 text-white'
+                                        : 'border-transparent text-zinc-400 hover:text-white hover:bg-zinc-900'
+                                        }`}
+                                >
+                                    <Server className="h-4 w-4" />
+                                    <span className="font-medium">Servers</span>
+                                </button>
+                            </div>
+
+                            {/* Content Area */}
+                            <div className="flex-1 overflow-hidden relative">
+                                {/* GitHubEditor - Always mounted to prevent reloading */}
+                                <div className={`h-full ${activeTab !== 'code' ? 'hidden' : ''}`}>
+                                    <GitHubEditor
+                                        repo={repo}
+                                        owner={owner}
+                                        onFilesLoaded={handleFilesLoaded}
+                                    />
+                                </div>
+
+                                {/* Preview Tab */}
+                                {activeTab === 'preview' && (
+                                    <div className="h-full">
+                                        <PreviewFrame />
+                                    </div>
+                                )}
+
+                                {/* Servers Tab */}
+                                {activeTab === 'servers' && (
+                                    <ServerManager />
+                                )}
+                            </div>
+                        </div>
+                    </ResizablePanel>
+                </ResizablePanelGroup>
+            </div>
+        </div>
+    )
+}
+
+function KeyForm({ value, onSave }: { value: AiKey | null; onSave: (k: AiKey | null) => void }) {
+    const [k, setK] = useState<AiKey>(value ?? { ...PROVIDERS[0], apiKey: '' })
+    const field = 'w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs text-white'
+    return (
+        <div className="px-4 py-3 border-b border-zinc-800 space-y-2 text-xs">
+            <p className="text-zinc-400">Your own key, kept in this browser and sent only to the provider. Groq and Gemini have free tiers.</p>
+            <select className={field} value={k.baseUrl} onChange={(e) => { const p = PROVIDERS.find(p => p.baseUrl === e.target.value)!; setK({ ...k, baseUrl: p.baseUrl, model: p.model }) }}>
+                {PROVIDERS.map(p => <option key={p.baseUrl} value={p.baseUrl}>{p.name}</option>)}
+            </select>
+            <input className={field} value={k.model} onChange={(e) => setK({ ...k, model: e.target.value })} placeholder="Model" />
+            <input className={field} type="password" value={k.apiKey} onChange={(e) => setK({ ...k, apiKey: e.target.value })} placeholder="API key" />
+            <div className="flex gap-2">
+                <Button size="sm" disabled={!k.apiKey} onClick={() => onSave(k)}>Save</Button>
+                {value && <Button size="sm" variant="outline" onClick={() => onSave(null)}>Remove</Button>}
+            </div>
+        </div>
+    )
+}
+
+export default Agent
