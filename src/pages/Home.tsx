@@ -13,8 +13,8 @@ const Home = () => {
   // full page load: a page can boot only one WebContainer, so each project gets a fresh page
   const go = (path: string) => window.location.assign(import.meta.env.BASE_URL.replace(/\/$/, '') + path);
   const [prompt, setPrompt] = useState("");
-  // The prompt opens the editor on the starter project and goes to the agent as its first message
-  const start = () => prompt.trim() && go(`/agent/starter?prompt=${encodeURIComponent(prompt.trim())}`);
+  // The prompt opens a blank workspace and goes to the agent as its first message
+  const start = () => prompt.trim() && go(`/agent/new?prompt=${encodeURIComponent(prompt.trim())}`);
   // "owner/repo" or a github.com URL opens that public repo in the editor
   const [repoInput, setRepoInput] = useState("");
   const repoMatch = repoInput.trim().replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/\.git$|\/$/g, "").match(/^([\w.-]+)\/([\w.-]+)/);

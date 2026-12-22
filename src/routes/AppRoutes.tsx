@@ -24,6 +24,7 @@ function AppRoutes() {
         </Suspense>
       }>
         <Route path="/" element={<Home />} />
+        <Route path="/agent/new" element={<Agent />} />
         <Route path="/agent/starter" element={<Agent />} />
         <Route path="/agent/:owner/:repo" element={<Agent />} />
       </Route>

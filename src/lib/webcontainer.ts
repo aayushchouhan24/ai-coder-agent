@@ -154,7 +154,8 @@ export async function loadGitHubProject(project: GitHubProject): Promise<WebCont
     // Initialize WebContainer if not already done
     const manager = await getWebContainerManager();
 
-    const fileSystem = await fetchRepoTree(owner, repo, branch, path);
+    // no repo: a blank workspace the agent builds from scratch
+    const fileSystem = repo ? await fetchRepoTree(owner, repo, branch, path) : emptyFileSystem;
 
     // Store the file system for reference
     manager.fileSystem = fileSystem;
@@ -164,7 +165,7 @@ export async function loadGitHubProject(project: GitHubProject): Promise<WebCont
     await manager.webcontainer.mount(fileSystem);
 
     // Auto-detect and start development server
-    await autoStartDevServer(manager);
+    if (repo) await autoStartDevServer(manager);
 
     return manager;
   } catch (error) {
@@ -703,11 +704,11 @@ export async function getServerLogs(serverId: string): Promise<string[]> {
   return server.logs || [];
 }
 
-// Minimal empty file system for initialization (not used when loading from GitHub)
+// The blank workspace a new project starts from
 export const emptyFileSystem: FileSystemTree = {
   "README.md": {
     file: {
-      contents: "# Halley Vertex Project\n\nThis is a starter project for Halley Vertex WebContainer.\n"
+      contents: "# New project\n\nAsk the agent to build something. Push it to your own GitHub repo when you are happy with it.\n"
     }
   }
 };

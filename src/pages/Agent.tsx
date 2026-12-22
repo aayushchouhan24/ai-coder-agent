@@ -4,19 +4,25 @@ import PreviewFrame from "@/components/Editor/PreviewFrame"
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable"
 import { Button } from "@/components/ui/button"
 import { useEffect, useRef, useState } from "react"
-import { useParams, useSearchParams } from "react-router-dom"
-import { Code2, Eye, Server, Download, MessageSquare, KeyRound, Loader2 } from "lucide-react"
+import { useLocation, useParams, useSearchParams } from "react-router-dom"
+import { Code2, Eye, Server, Download, MessageSquare, KeyRound, Loader2, Github, FolderOpen } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { loadAiKey, runAgent, saveAiKey, PROVIDERS, type AiKey } from "@/lib/agent"
 import { getWebContainerManager } from "@/lib/webcontainer"
+import { pushToGitHub } from "@/lib/github-push"
+import { getGitHubToken, setGitHubToken } from "@/lib/github-token"
 
 
-// /agent/starter opens the full-stack starter repo; /agent/:owner/:repo any public GitHub repo
+// /agent/new is a blank workspace; /agent/starter opens the full-stack starter repo; /agent/:owner/:repo any public GitHub repo
 const STARTER = { owner: 'aayushchouhan24', repo: 'fullstack-demo' }
+// full page load: a page can boot only one WebContainer, so each project gets a fresh page
+const go = (path: string) => window.location.assign(import.meta.env.BASE_URL.replace(/\/$/, '') + path)
 
 const Agent = () => {
     const params = useParams()
-    const owner = params.owner ?? STARTER.owner, repo = params.repo ?? STARTER.repo
+    const starter = useLocation().pathname.endsWith('/agent/starter')
+    const owner = params.owner ?? (starter ? STARTER.owner : ''), repo = params.repo ?? (starter ? STARTER.repo : '')
+    const [panel, setPanel] = useState<'open' | 'push' | null>(null)
     const [activeTab, setActiveTab] = useState<'code' | 'preview' | 'servers'>('code')
     const [zipping, setZipping] = useState(false)
     const [chatMessage, setChatMessage] = useState('')
@@ -51,7 +57,7 @@ const Agent = () => {
             const { webcontainer } = await getWebContainerManager()
             const zip = await webcontainer.export('/', { format: 'zip', excludes: ['**/node_modules/**', '**/.git/**'] })
             const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
-            Object.assign(document.createElement('a'), { href: url, download: `${repo}.zip` }).click()
+            Object.assign(document.createElement('a'), { href: url, download: `${repo || 'project'}.zip` }).click()
             setTimeout(() => URL.revokeObjectURL(url), 1000)
         } finally {
             setZipping(false)
@@ -82,10 +88,20 @@ const Agent = () => {
                 <div className="flex items-center space-x-2">
                     <span className="text-zinc-400">Project</span>
                     <span className="text-zinc-500">/</span>
-                    <a href={`https://github.com/${owner}/${repo}`} target="_blank" rel="noreferrer" className="text-white font-medium hover:underline">{owner}/{repo}</a>
+                    {repo
+                        ? <a href={`https://github.com/${owner}/${repo}`} target="_blank" rel="noreferrer" className="text-white font-medium hover:underline">{owner}/{repo}</a>
+                        : <span className="text-white font-medium">New project</span>}
                 </div>
 
                 <div className="flex items-center space-x-2">
+                    <Button variant="outline" size="sm" onClick={() => setPanel(p => p === 'open' ? null : 'open')}
+                        className="border-zinc-700 bg-zinc-800 text-white hover:bg-zinc-700">
+                        <FolderOpen className="h-4 w-4 mr-2" /> Open repo
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setPanel(p => p === 'push' ? null : 'push')} disabled={!loaded}
+                        className="border-zinc-700 bg-zinc-800 text-white hover:bg-zinc-700">
+                        <Github className="h-4 w-4 mr-2" /> Push to GitHub
+                    </Button>
                     <Button
                         variant="outline"
                         onClick={downloadZip}
@@ -98,6 +114,8 @@ const Agent = () => {
                     </Button>
                 </div>
             </div>
+            {panel === 'open' && <OpenRepoForm />}
+            {panel === 'push' && <PushForm defaultName={repo || 'my-project'} />}
             {/* Main Content */}
             <div className="flex-1 ">
                 <ResizablePanelGroup direction="horizontal">
@@ -224,6 +242,56 @@ const Agent = () => {
                 </ResizablePanelGroup>
             </div>
         </div>
+    )
+}
+
+const bar = 'flex flex-wrap items-center gap-2 px-6 py-3 border bg-card border-zinc-800 rounded text-sm'
+const input = 'bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500'
+
+// "owner/repo" or a github.com URL opens that public repo in a fresh workspace
+function OpenRepoForm() {
+    const [v, setV] = useState('')
+    const m = v.trim().replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/\.git$|\/$/g, '').match(/^([\w.-]+)\/([\w.-]+)/)
+    return (
+        <form className={bar} onSubmit={(e) => { e.preventDefault(); if (m) go(`/agent/${m[1]}/${m[2]}`) }}>
+            <span className="text-zinc-400">Open a public GitHub repo</span>
+            <input autoFocus className={`${input} flex-1 min-w-[220px]`} value={v} onChange={(e) => setV(e.target.value)} placeholder="owner/repo or https://github.com/owner/repo" />
+            <Button size="sm" disabled={!m}>Open</Button>
+            <span className="text-xs text-zinc-500 w-full">This replaces the current workspace. Download or push it first to keep your changes.</span>
+        </form>
+    )
+}
+
+// Commits the workspace to one of your repos (created if missing) with your own GitHub token
+function PushForm({ defaultName }: { defaultName: string }) {
+    const [name, setName] = useState(defaultName)
+    const [token, setToken] = useState(() => getGitHubToken() ?? '')
+    const [msg, setMsg] = useState('Update from AI Coder')
+    const [state, setState] = useState<{ busy?: boolean; url?: string; error?: string }>({})
+    const push = async () => {
+        setState({ busy: true })
+        try {
+            setGitHubToken(token.trim())
+            setState({ url: await pushToGitHub(token.trim(), name.trim(), msg.trim() || 'Update from AI Coder') })
+        } catch (e) {
+            setState({ error: (e as Error).message })
+        }
+    }
+    return (
+        <form className={bar} onSubmit={(e) => { e.preventDefault(); push() }}>
+            <span className="text-zinc-400">Push to</span>
+            <input className={`${input} w-48`} value={name} onChange={(e) => setName(e.target.value)} placeholder="repo or owner/repo" />
+            <input className={`${input} flex-1 min-w-[180px]`} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Commit message" />
+            <input className={`${input} w-56`} type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="GitHub token (repo scope)" />
+            <Button size="sm" disabled={state.busy || !name.trim() || !token.trim()}>
+                {state.busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Github className="h-4 w-4 mr-2" />} Push
+            </Button>
+            <span className="text-xs text-zinc-500 w-full">
+                {state.url ? <>Pushed. <a className="text-white underline" href={state.url} target="_blank" rel="noreferrer">{state.url}</a></>
+                    : state.error ? <span className="text-red-400">{state.error}</span>
+                    : <>A repo name you don't have yet is created under your account. The token stays in this browser and goes only to GitHub. <a className="underline" href="https://github.com/settings/tokens/new?scopes=repo&description=AI%20Coder" target="_blank" rel="noreferrer">Make a token</a></>}
+            </span>
+        </form>
     )
 }
 
