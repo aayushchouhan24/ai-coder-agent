@@ -58,7 +58,7 @@ const Agent = () => {
         setZipping(true)
         try {
             const { webcontainer } = await getWebContainerManager()
-            const zip = await webcontainer.export('/', { format: 'zip', excludes: ['**/node_modules/**', '**/.git/**'] })
+            const zip = await webcontainer.export('.', { format: 'zip', excludes: ['**/node_modules/**', '**/.git/**'] })
             const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
             Object.assign(document.createElement('a'), { href: url, download: `${repo || 'project'}.zip` }).click()
             setTimeout(() => URL.revokeObjectURL(url), 1000)

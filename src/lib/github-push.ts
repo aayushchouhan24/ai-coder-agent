@@ -47,7 +47,7 @@ export async function pushToGitHub(target: string, message: string): Promise<str
   const base = `repos/${owner}/${name}/git`
 
   const { webcontainer } = await getWebContainerManager()
-  const files = flatten(await webcontainer.export('/', { format: 'json', excludes: ['**/node_modules/**', '**/.git/**'] }))
+  const files = flatten(await webcontainer.export('.', { format: 'json', excludes: ['**/node_modules/**', '**/.git/**'] }))
   if (!files.length) throw new Error('The workspace has no files to push')
 
   // a few uploads at a time
